@@ -79,6 +79,13 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(46,91,255,.55); } 70% { box-shadow: 0 0 0 10px rgba(46,91,255,0); } 100% { box-shadow: 0 0 0 0 rgba(46,91,255,0); } }
 @keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(46,91,255,.9); } 100% { box-shadow: 0 0 0 22px rgba(46,91,255,0); } }
 
+.pan { position: relative; width: 100%; height: 100%; }
+.viewer.m { overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; scrollbar-width: thin; }
+.viewer.m .toast { position: fixed; bottom: 22px; }
+.m .stage input, .m .stage textarea, .m .stage select { font-size: 16px !important; }
+[data-eid], [data-act="move"], .hotsave { touch-action: none; }
+.mhint { display: none; }
+
 /* coach layer, real pixels */
 .coach { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .bub { position: absolute; width: 272px; background: var(--surface); color: var(--ink); border-radius: 12px; box-shadow: 0 10px 34px rgba(20,22,28,.28); padding: 13px 15px 11px; pointer-events: auto; line-height: 1.6; border: 1px solid var(--line); }
@@ -105,7 +112,7 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .foot { font-size: 12px; color: var(--muted); max-width: 90ch; margin: 0; }
 .pcnote { display: none; }
-@media (max-width: 720px) { .pcnote { display: block; } }
+@media (max-width: 899px) { .pcnote { display: block; } }
 @media (prefers-reduced-motion: reduce) { .hot, .hot.flash { animation: none; } .screen { transition: none; } }
 
 /* overlays that swap in the sample URL, page-setting input, report screen */
@@ -274,13 +281,12 @@ select.fld { padding: 0 6px; }
     </div>
   </header>
   <div class="viewer" id="viewer">
-    <div class="stage" id="stage"></div>
-    <div class="coach" id="coach"></div>
+    <div class="pan" id="pan"><div class="stage" id="stage"></div><div class="coach" id="coach"></div></div>
     <div class="toast" id="toast" hidden></div>
   </div>
   <div id="dock"></div>
   <p class="foot">画面は作成時点のキャプチャをもとにしたサンプルです。実際の製品画面や機能と異なる場合があります。アカウント名、ID、ユーザー名、サイトのドメインなどはマスキングしています。ビジュアルエディターは、操作を体験いただくために再現した画面です。</p>
-  <p class="foot pcnote">画面が小さいと操作しづらくなります。PC のブラウザでご覧ください。</p>
+  <p class="foot pcnote">スマートフォンでは、画面を拡大して表示しています。ガイドに合わせて、自動で表示位置が動きます。指でスワイプして、好きな場所に動かすこともできます。</p>
 </div>
 
 <script>
@@ -303,7 +309,8 @@ select.fld { padding: 0 6px; }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
   var viewer = $("#viewer"), stage = $("#stage"), coach = $("#coach"), toastEl = $("#toast"), dockEl = $("#dock");
-  var S = 1, cur = "home", coachOn = true;
+  var S = 1, cur = "home", coachOn = true, MOBILE_S = 0.62, lastKey = "";
+  function isM() { return viewer.classList.contains("m"); }
 
   /* ---------- flow definition ---------- */
   var DEFAULT_URL = "https://dearone.io";
@@ -451,9 +458,13 @@ select.fld { padding: 0 6px; }
 
   /* ---------- fit ---------- */
   function fit() {
-    var w = viewer.clientWidth;
-    S = Math.min(1, w / 1440);
+    var w = viewer.clientWidth, pan = $("#pan");
+    var mob = (window.innerWidth || w) < 900;
+    document.body.classList.toggle("m", mob); viewer.classList.toggle("m", mob);
+    S = mob ? MOBILE_S : Math.min(1, w / 1440);
     stage.style.transform = "scale(" + S + ")";
+    pan.style.width = mob ? Math.round(1440 * S) + "px" : "100%";
+    pan.style.height = Math.round(752 * S) + "px";
     viewer.style.height = Math.round(752 * S) + 2 + "px";
     if (window.__drawOv) window.__drawOv();
     renderCoach();
@@ -479,7 +490,7 @@ select.fld { padding: 0 6px; }
     try { if (location.hash !== "#" + id) location.hash = id; } catch (e) {}
     closePicker(); closeMenu();
     if (id === "editor") edEnter();
-    if (id === "page") { syncPage(); var pi = $("#pgIn"); if (pi && !state.saved && viewer.clientWidth >= 720) setTimeout(function () { if (cur === "page") pi.focus({ preventScroll: true }); }, 350); }
+    if (id === "page") { syncPage(); var pi = $("#pgIn"); if (pi && !state.saved && !isM()) setTimeout(function () { if (cur === "page") pi.focus({ preventScroll: true }); }, 350); }
     if (id === "var3") { var cn = $("#chgN"); if (cn) cn.textContent = Object.keys(edits).filter(function (k) { return Object.keys(edits[k]).length; }).length; }
     if (id === "report" && rpSc) { clearTimeout(rpT); coach.classList.remove("hush"); rpStep = 0; rpSc.scrollTop = 0; }
     applyUrl();
@@ -492,7 +503,7 @@ select.fld { padding: 0 6px; }
     var r = node.getBoundingClientRect(), c = coach.getBoundingClientRect();
     return { left: r.left - c.left, top: r.top - c.top, width: r.width, height: r.height, right: r.right - c.left, bottom: r.bottom - c.top };
   }
-  function place(b, t, side) {
+  function place(b, t, side, force) {
     var cw = coach.clientWidth, ch = coach.clientHeight, m = 8, gap = 14;
     var bw = b.offsetWidth, bh = b.offsetHeight;
     function pos(sd) {
@@ -502,7 +513,7 @@ select.fld { padding: 0 6px; }
       return { x: t.left + t.width / 2 - bw / 2, y: t.top - gap - bh };
     }
     function fits(p) { return p.x >= m && p.x + bw <= cw - m && p.y >= m && p.y + bh <= ch - m; }
-    var seq = [side, "right", "left", "below", "above"], used = null, p = null;
+    var seq = force ? [side] : [side, "right", "left", "below", "above"], used = null, p = null;
     for (var i = 0; i < seq.length; i++) { var q = pos(seq[i]); if (fits(q)) { used = seq[i]; p = q; break; } }
     if (!used) { used = side; p = pos(side); }
     p.x = clamp(p.x, m, Math.max(m, cw - bw - m)); p.y = clamp(p.y, m, Math.max(m, ch - bh - m));
@@ -527,6 +538,16 @@ select.fld { padding: 0 6px; }
       clearTimeout(rpT); rpT = setTimeout(function () { coach.classList.remove("hush"); renderCoach(); }, 900);
     } else renderCoach();
   }
+  function panTo(node) {
+    var v = viewer.getBoundingClientRect(), r = node.getBoundingClientRect();
+    var dx = r.left + r.width / 2 - (v.left + v.width / 2), dy = r.top + r.height / 2 - (v.top + v.height / 2);
+    try { viewer.scrollTo({ left: viewer.scrollLeft + dx, top: viewer.scrollTop + dy, behavior: "smooth" }); } catch (e) { viewer.scrollLeft += dx; viewer.scrollTop += dy; }
+  }
+  function revealIn(target) {
+    var body = $(".pn-body", pn); if (!body || !target) return;
+    var br = body.getBoundingClientRect(), tr = target.getBoundingClientRect();
+    if (tr.top < br.top + 10 * S || tr.bottom > br.bottom - 120 * S) body.scrollTop += (tr.top - br.top - 90 * S) / S;
+  }
   function tipOf() {
     if (cur === "editor") { var e = ES[edStep]; return e ? { tip: e, target: e.anchor() } : null; }
     if (cur === "report") { var r = RS[rpStep]; return { tip: r, target: rpAnch[r.anchor] }; }
@@ -536,7 +557,7 @@ select.fld { padding: 0 6px; }
   }
   function doCoach() {
     coach.innerHTML = ""; dockEl.innerHTML = "";
-    var narrow = viewer.clientWidth < 720;
+    var narrow = isM();
     if (pk) return;
     var hs = $(".hotsave"); if (hs) hs.classList.toggle("pulse", cur === "editor" && coachOn && edStep >= ES.length - 1);
     var rpOn = (cur === "report" && coachOn) ? RS[rpStep].anchor : null;
@@ -546,6 +567,9 @@ select.fld { padding: 0 6px; }
     if (!coachOn) return;
     var o = tipOf(); if (!o || !o.tip || !o.target) return;
     var tip = o.tip, target = o.target, seg = SEGOF[cur] + 1;
+    var key = cur + "|" + edStep + "|" + rpStep + "|" + (state.saved ? 1 : 0) + (hasUrl() ? 1 : 0), fresh = key !== lastKey;
+    if (fresh) lastKey = key;
+    if (fresh && tip.reveal) revealIn(target);
     var b = el("div", "bub");
     var label = "STEP " + seg + " / " + SEGS.length;
     if (cur === "editor") label += "  ·  " + (edStep + 1) + "/" + ES.length;
@@ -555,7 +579,8 @@ select.fld { padding: 0 6px; }
     b.innerHTML = '<div class="bub-s">' + label + '</div><div class="bub-t">' + esc(tip.title) + '</div><div class="bub-x">' + esc(tip.text) + "</div>" +
       (tip.action ? '<div class="bub-a">' + esc(tip.action) + "</div>" : "") +
       '<div class="bub-f"><button class="lnk" type="button" data-back>' + (cur === "home" ? "" : "戻る") + "</button>" + right + "</div>";
-    if (narrow) { b.classList.add("dock"); dockEl.appendChild(b); } else { coach.appendChild(b); place(b, relRect(target), tip.side); }
+    if (narrow) { b.classList.add("dock"); dockEl.appendChild(b); } else { coach.appendChild(b); place(b, relRect(target), tip.side, tip.force); }
+    if (fresh && narrow) panTo(target);
     var bk = $("[data-back]", b), sk = $("[data-skip]", b), nx = $("[data-next]", b);
     bk.addEventListener("click", function () {
       if (cur === "editor") { if (edStep > 0) { edStep--; renderCoach(); } else go("modal"); }
@@ -710,9 +735,9 @@ select.fld { padding: 0 6px; }
   /* editor coach steps */
   var ES = [
     { title: "見出しを選択", text: "ページ上の見出しをクリックして、編集する要素を選びます。", action: "「重ね着の季節に、…」をクリック", side: "right", anchor: function () { return nodes.h1; }, until: function (ev) { return ev === "select"; }, skip: function () { ensureSel("h1"); } },
-    { title: "テキストを書き換える", text: "パネルのテキスト欄に入力すると、ページ上の見出しがその場で変わります。", action: "文字を書き換えてみる", side: "left", anchor: function () { return $("#tx") || pn; }, until: function (ev) { return ev === "text"; }, skip: function () { ensureSel("h1"); ed("h1").text = "冬の新作、入荷中。\nあたたかい一枚を。"; } },
+    { title: "テキストを書き換える", text: "パネルのテキスト欄に入力すると、ページ上の見出しがその場で変わります。", action: "文字を書き換えてみる", side: "left", force: true, anchor: function () { return $("#tx") || pn; }, until: function (ev) { return ev === "text"; }, skip: function () { ensureSel("h1"); ed("h1").text = "冬の新作、入荷中。\nあたたかい一枚を。"; } },
     { title: "ボタンを選択", text: "次に、ボタンをクリックして選択します。", action: "「新着アイテムを見る」をクリック", side: "right", anchor: function () { return nodes.cta; }, until: function (ev, id) { return ev === "select" && (id === "cta" || id === "sale"); }, skip: function () { ensureSel("cta"); } },
-    { title: "背景色を変える", text: "パネルの「背景」を開き、背景色をクリックして色を選びます。「DONE」で確定します。", action: "「背景」→ 背景色をクリック", side: "left", anchor: function () { return $('.acc[data-acc="bg"] .acc-h') || $("#pn"); }, until: function (ev) { return ev === "color"; }, skip: function () { ensureSel("cta"); accOpen.bg = true; ed("cta").bg = "#e4572e"; ed("cta").bgA = 100; } },
+    { title: "背景色を変える", text: "パネルの「背景」を開き、背景色をクリックして色を選びます。「DONE」で確定します。", action: "「背景」→ 背景色をクリック", side: "left", force: true, reveal: true, anchor: function () { return $('.acc[data-acc="bg"] .acc-h') || $("#pn"); }, until: function (ev) { return ev === "color"; }, skip: function () { ensureSel("cta"); accOpen.bg = true; ed("cta").bg = "#e4572e"; ed("cta").bgA = 100; } },
     { title: "位置を動かす", text: "選択した要素は、ドラッグで動かせます。ツールバーの矢印アイコンをつかんで動かしてもかまいません。", action: "ボタンをドラッグしてみる", side: "below", anchor: function () { return sel && nodes[sel] ? nodes[sel] : nodes.cta; }, until: function (ev) { return ev === "move"; }, skip: function () { ensureSel("cta"); ed("cta").dx = 14; ed("cta").dy = 26; } },
     { title: "保存して閉じる", text: "編集はここまでです。保存してエディターを閉じます。", action: "「保存して閉じる」をクリック", side: "below", anchor: function () { return $(".hotsave"); }, until: function (ev) { return ev === "save"; } }
   ];
@@ -765,7 +790,7 @@ select.fld { padding: 0 6px; }
     }
     html += '</div><div class="pn-foot"><button type="button" data-foot="del">削除</button><button type="button" class="dark" data-foot="done">完了</button></div>';
     pn.innerHTML = html;
-    var body = $(".pn-body", pn); if (body) body.scrollTop = prevScroll;
+    var body = $(".pn-body", pn); if (body) { body.scrollTop = prevScroll; body.addEventListener("scroll", renderCoach, { passive: true }); }
   }
 
   function syncFields() {
@@ -937,10 +962,12 @@ select.fld { padding: 0 6px; }
       paint(); drawOv();
       var a = $("#dxN", pn), b = $("#dyN", pn); if (a) a.value = ed(cand.id).dx; if (b) b.value = ed(cand.id).dy;
     });
-    document.addEventListener("pointerup", function () {
+    function endDrag() {
       if (cand && cand.started) { commit(); emit("move", cand.id); }
       cand = null; setTimeout(function () { dragged = false; }, 0);
-    });
+    }
+    document.addEventListener("pointerup", endDrag);
+    document.addEventListener("pointercancel", endDrag);
     cv.addEventListener("click", function (e) {
       if (view === "control") { toast("コントロールは元のページです。編集は「バリエーション 1」で行います"); return; }
       var act = e.target.closest("[data-act]");
